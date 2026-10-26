@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models"
-VOICE_MODEL = MODELS / "en_US-ryan-medium.onnx"
+VOICE_MODEL = MODELS / "en_US-lessac-high.onnx"
 STATE_DIR = Path.home() / ".cache/jynx"
 SESSION_FILE = STATE_DIR / "session"
 PASSWORD_FILE = Path.home() / ".config/jynx/password"

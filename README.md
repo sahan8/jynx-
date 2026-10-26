@@ -38,7 +38,7 @@ No Telegram or extra bot: it uses Claude Code's built-in Remote Control.
 - [x] `app/jynx.py`: floating GTK4 chat window, Red Japan theme, opens on SUPER+A (single window)
 - [x] Brain: `claude -p --resume` in this folder, so the app shares Jynx's personality and permissions; chat continues across restarts
 - [x] 🎤 Click the mic, talk, click again: speech-to-text with `faster-whisper` (runs locally, offline)
-- [x] 🔊 Spoken replies with `piper` (voice `en_US-ryan-medium`, runs locally); speaker button turns it off
+- [x] 🔊 Spoken replies with `piper` (voice `en_US-lessac-high`, runs locally); speaker button turns it off
 - [x] CLI: `bin/jynx "message"` asks from any terminal
 - [x] Tests: `tests/test_jynx.py`
 

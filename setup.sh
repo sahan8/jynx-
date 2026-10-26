@@ -5,5 +5,5 @@ set -euo pipefail
 cd "$(dirname "$0")"
 python3 -m venv --system-site-packages .venv
 .venv/bin/pip install -q -r requirements.txt
-.venv/bin/python -m piper.download_voices --download-dir models en_US-ryan-medium
+.venv/bin/python -m piper.download_voices --download-dir models en_US-lessac-high
 echo "Done. Run bin/jynx"
