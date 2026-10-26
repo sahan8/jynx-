@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Jynx: no arguments opens the desktop app; `jynx "text"` asks from the terminal.
+dir="$(dirname "$(realpath "$0")")/.."
+exec "$dir/.venv/bin/python" "$dir/app/jynx.py" "$@"

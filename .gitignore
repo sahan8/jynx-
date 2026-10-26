@@ -12,3 +12,7 @@
 *.mp3
 *.ogg
 models/
+
+# Python venv (setup.sh)
+.venv/
+__pycache__/

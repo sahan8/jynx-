@@ -1,21 +1,26 @@
 # Jynx
 
 My own Jarvis-style assistant for Arch Linux + Hyprland, built on [Claude Code](https://claude.com/claude-code).
-Press **SUPER+A** to chat with Jynx and give it PC tasks, or message it from the Claude mobile app
-and get notifications on my phone. Coming next: a desktop app and voice.
+Press **SUPER+A** to open the Jynx app: type or talk to it, and it answers out loud and does PC tasks.
+Or message it from the Claude mobile app and get notifications on my phone.
 
 ## How it works
 
 ```
-SUPER+A ──> kitty ──> Claude Code (in this folder)
-                         ├─ CLAUDE.md               Jynx's personality + the PC commands it knows
-                         └─ .claude/settings.json   commands Jynx may run without asking
+SUPER+A ──────> Jynx app (app/jynx.py, GTK4)
+                  🎤 mic ─> pw-record ─> faster-whisper (local) ─> text ─┐
+                  ⌨  typed text ───────────────────────────────────────┤
+                                                                        ▼
+SUPER+CTRL+A ─> kitty ─────────────────────────────> Claude Code (in this folder)
+📱 Claude app ─> Remote Control (phone/) ──────────>   ├─ CLAUDE.md              personality + PC commands
+                                                       └─ .claude/settings.json  commands allowed without asking
+                  🔊 reply ─> piper (local) ─> pw-play
 ```
 
 ## Progress
 
 ### Step 1: Text assistant ✅
-- [x] SUPER+A opens Jynx in a Red Japan-themed kitty window
+- [x] Jynx in a Red Japan-themed kitty window (now SUPER+CTRL+A)
 - [x] `CLAUDE.md`: casual-friend personality and PC commands (windows, media, volume, brightness, screenshots, lock)
 - [x] `.claude/settings.json`: safe commands allowed; `sudo` and `rm -rf` blocked
 - [x] Keybind in `hypr/jynx.lua`
@@ -29,24 +34,29 @@ No Telegram or extra bot: it uses Claude Code's built-in Remote Control.
 - [x] Test: command from phone runs on the PC
 - [ ] Test: push notification arrives on the phone
 
-### Desktop app ⏳
-- [ ] Jynx GUI window (GTK4, Red Japan theme) for text chat
+### Step 3: Desktop app + voice ✅
+- [x] `app/jynx.py`: floating GTK4 chat window, Red Japan theme, opens on SUPER+A (single window)
+- [x] Brain: `claude -p --resume` in this folder, so the app shares Jynx's personality and permissions; chat continues across restarts
+- [x] 🎤 Click the mic, talk, click again: speech-to-text with `faster-whisper` (runs locally, offline)
+- [x] 🔊 Spoken replies with `piper` (voice `en_US-ryan-medium`, runs locally); speaker button turns it off
+- [x] CLI: `bin/jynx "message"` asks from any terminal
+- [x] Tests: `tests/test_jynx.py`
 
-### Step 3: Voice ⏳
-- [ ] Push-to-talk speech-to-text with `whisper.cpp` (runs locally)
-- [ ] Spoken replies with `piper` (runs locally)
+### Next ⏳
 - [ ] Wake word: say "Jynx" to start listening
+- [ ] Approve commands from the app (right now non-allowlisted commands need the terminal Jynx)
 
 ## Setup
 
 1. Install Claude Code and log in.
 2. `git clone git@github.com:sahan8/jynx-.git ~/Projects/jynx`
-3. Add the bind from `hypr/jynx.lua` to `~/.config/hypr/custom.lua`, then `hyprctl reload`.
-4. Press SUPER+A.
-5. Phone: run `claude remote-control` once in `~/Projects/jynx` and answer `y`, press Ctrl+C,
+3. `./setup.sh`: Python venv + voice (about 700 MB; the speech model downloads on first mic use).
+4. Add the binds and window rule from `hypr/jynx.lua` to `~/.config/hypr/custom.lua`, then `hyprctl reload`.
+5. Press SUPER+A for the app, SUPER+CTRL+A for the terminal.
+6. Phone: run `claude remote-control` once in `~/Projects/jynx` and answer `y`, press Ctrl+C,
    then `bash phone/install.sh`. Open the **Code** tab in the Claude mobile app and pick **Jynx**.
 
 ## Safety
 
 Jynx runs real commands on this PC. Only the commands in `.claude/settings.json` run without asking; everything else asks first.
-Secrets (`.env`, tokens) and voice recordings are git-ignored. Never start it with `--dangerously-skip-permissions`.
+Secrets (`.env`, tokens), voice recordings and models are git-ignored. Mic audio never leaves the PC: it is turned into text locally and the recording is deleted right away. Never start it with `--dangerously-skip-permissions`.
