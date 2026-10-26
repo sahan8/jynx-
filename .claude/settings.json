@@ -17,7 +17,9 @@
     ],
     "deny": [
       "Bash(sudo:*)",
-      "Bash(rm -rf:*)"
+      "Bash(rm -rf:*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude.json)"
     ]
   }
 }

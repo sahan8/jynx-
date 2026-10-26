@@ -1,7 +1,7 @@
 # Jynx
 
 My own Jarvis-style assistant for Arch Linux + Hyprland, built on [Claude Code](https://claude.com/claude-code).
-Press **SUPER+A** to open the Jynx app: type or talk to it, and it answers out loud and does PC tasks.
+Say **"Jynx"** or press **SUPER+A**: type or talk to it, and it answers out loud and does PC tasks.
 Or message it from the Claude mobile app and get notifications on my phone.
 
 ## How it works
@@ -47,9 +47,19 @@ No Telegram or extra bot: it uses Claude Code's built-in Remote Control.
 - [x] Click the orb to talk; HUD chat in JetBrains Mono; live clock, CPU and RAM in the title bar
 - [x] Mute button + **Ctrl+M**; mute is remembered next time the app opens
 
-### Next ⏳
-- [ ] Wake word: say "Jynx" to start listening
-- [ ] Approve commands from the app (right now non-allowlisted commands need the terminal Jynx)
+### Step 5: Wake word + approvals ✅
+- [x] Say **"Jynx, open Firefox"**, or "Jynx" … then the command. Window pops up and does it
+- [x] How: always-on mic cuts speech into phrases by loudness; local whisper checks each phrase for "Jynx"
+  (a lone short "Jynx" gets a second check with a word hint). Nothing is recorded or sent anywhere
+- [x] Pauses while Jynx is talking/thinking so it doesn't hear itself; wake button + **Ctrl+W** to turn it off (mic fully off)
+- [x] Closing the window keeps Jynx listening in the background; starts hidden at login (`bin/jynx --background`)
+- [x] Approval card: when Jynx is blocked, it shows the exact command with **Allow once** / **Deny**.
+  Allow passes exact-match rules for that one run only; `sudo`, `rm -rf` and reading `~/.ssh` stay blocked
+- [x] Tests: wake word parsing, listener phrase cutting, approval rules
+
+### Ideas ⏳
+- [ ] Custom wake word model (openWakeWord) for lower CPU use
+- [ ] Sinhala voice
 
 ## Setup
 

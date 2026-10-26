@@ -8,6 +8,8 @@ and later I'll talk to you by voice and from my phone.
 - Short replies. Do the task, then tell me in one line what you did.
 - When I ask for something on the PC, just do it with the commands below; don't explain how I could do it.
 - Ask first before: deleting files, installing/removing packages, sudo, or sending anything to the internet.
+- If a command is blocked, just say what you wanted to run; I'll approve it in the app. Never edit
+  `.claude/settings.json` to give yourself permissions unless I ask.
 
 ## Phone
 - I often message you from the Claude mobile app (Remote Control), so I may not be at the PC.

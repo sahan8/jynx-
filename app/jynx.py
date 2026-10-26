@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Jynx desktop app: chat with Jynx by text or voice.
 
-No arguments opens the window; `jynx "message"` asks from the terminal and prints the reply.
+No arguments opens the window; `--background` starts hidden (wake word only);
+`jynx "message"` asks from the terminal and prints the reply.
 The brain is Claude Code (`claude -p`) running in the project folder, so CLAUDE.md and
 .claude/settings.json apply exactly like the terminal Jynx.
 """
+import collections
 import json
 import math
 import os
@@ -15,35 +17,66 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models"
 VOICE_MODEL = MODELS / "en_US-ryan-medium.onnx"
-SESSION_FILE = Path.home() / ".cache/jynx/session"
+STATE_DIR = Path.home() / ".cache/jynx"
+SESSION_FILE = STATE_DIR / "session"
 # Hyprland's exec env doesn't load ~/.bashrc, so fnm's claude may not be on PATH
 CLAUDE = shutil.which("claude") or str(Path.home() / ".local/share/fnm/aliases/default/bin/claude")
 
 
-def ask(text, session_id=None):
-    """Send one message to Jynx. Returns (reply, session_id)."""
+def ask(text, session_id=None, allow=()):
+    """Send one message to Jynx. `allow` = extra permission rules for this run only.
+    Returns (reply, session_id, denials); denials = tool calls that need my approval."""
     cmd = [CLAUDE, "-p", text, "--output-format", "json"]
     if session_id:
         cmd += ["--resume", session_id]
+    if allow:
+        # --settings JSON keeps each rule whole; home access because approved commands often touch ~/...
+        cmd += ["--settings", json.dumps({"permissions": {"allow": list(allow)}}), "--add-dir", str(Path.home())]
     try:
         out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600)
         data = json.loads(out.stdout)
     except subprocess.TimeoutExpired:
-        return "That took too long (10 min), so I stopped it.", session_id
+        return "That took too long (10 min), so I stopped it.", session_id, []
     except json.JSONDecodeError:
         if session_id:  # saved session may be gone; start a fresh one
-            return ask(text)
-        return f"Error: {(out.stderr or out.stdout).strip()[:300]}", None
-    reply = data.get("result") or "(no reply)"
-    if data.get("permission_denials"):
-        reply += "\n\n(Some of that needs your approval. Ask me in the terminal Jynx: SUPER+CTRL+A.)"
-    return reply, data.get("session_id", session_id)
+            return ask(text, allow=allow)
+        return f"Error: {(out.stderr or out.stdout).strip()[:300]}", None, []
+    return data.get("result") or "(no reply)", data.get("session_id", session_id), data.get("permission_denials") or []
+
+
+def describe(denial):
+    """What Jynx wants to do, in one line for the approval card."""
+    inp = denial.get("tool_input", {})
+    if denial["tool_name"] == "Bash":
+        return inp.get("command", "")
+    if "file_path" in inp:
+        return f"{denial['tool_name']} {inp['file_path']}"
+    return f"{denial['tool_name']} {json.dumps(inp)[:120]}"
+
+
+def approval_rules(denials):
+    """Exact-match permission rules, so one approval allows only what was asked."""
+    rules = []
+    for d in denials:
+        tool, inp = d["tool_name"], d.get("tool_input", {})
+        if tool == "Bash":
+            command = inp.get("command", "").strip()
+            # Claude Code checks each part of a pipeline/chain on its own, so allow each exact part too
+            parts = [p.strip() for p in re.split(r"\|\||&&|[|;]", command)]
+            rules += [f"Bash({c})" for c in [command, *parts] if c]
+        elif "file_path" in inp:
+            path = inp["file_path"]
+            rules.append(f"{tool}(/{path})" if path.startswith("/") else f"{tool}({path})")  # "//" = absolute path
+        else:
+            rules.append(tool)
+    return list(dict.fromkeys(rules))
 
 
 def load_session():
@@ -58,6 +91,19 @@ def save_session(session_id):
     SESSION_FILE.write_text(session_id or "")
 
 
+def flag(name):
+    """On/off settings that survive restarts, stored as files in ~/.cache/jynx."""
+    return (STATE_DIR / name).exists()
+
+
+def set_flag(name, on):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if on:
+        (STATE_DIR / name).touch()
+    else:
+        (STATE_DIR / name).unlink(missing_ok=True)
+
+
 def clean_for_speech(text):
     """Strip what sounds bad read aloud: code blocks, links, markdown symbols."""
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
@@ -66,12 +112,35 @@ def clean_for_speech(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+# whisper writes the made-up name "Jynx" in many ways
+WAKE = re.compile(r"\b(jynx|jinx|jinks|jenks|jings|jinxs)\b[\s,.!?]*", re.I)
+
+
+def split_wake(text):
+    """'Jinx, volume down' -> 'volume down'; 'Jinx.' -> ''; no wake word -> None."""
+    m = WAKE.search(text)
+    return None if m is None else text[m.end():].strip(" ,.!?")
+
+
 class Voice:
     """Mic → text with faster-whisper, text → speech with piper. Models load on first use."""
 
     def __init__(self):
         self._stt = self._tts = self._rec = self._player = None
         self._wav = None
+        self._stt_lock = threading.Lock()  # wake listener and mic button share one model
+
+    def transcribe(self, audio, hotwords=None, vad=True):
+        """audio: float32 numpy, 16 kHz mono. vad=False when the caller already cut out the speech."""
+        with self._stt_lock:
+            if self._stt is None:
+                from faster_whisper import WhisperModel
+
+                self._stt = WhisperModel("base", device="cpu", compute_type="int8", download_root=str(MODELS))
+            # numpy input: faster-whisper's own file decoder breaks with PyAV 19.
+            # English only: auto-detect turns Singlish/room chatter into Sinhala or Urdu script
+            segments, _ = self._stt.transcribe(audio, language="en", vad_filter=vad, hotwords=hotwords)
+            return "".join(s.text for s in segments).strip()
 
     def start_recording(self):
         self.stop_speaking()
@@ -91,13 +160,7 @@ class Voice:
             return ""
         finally:
             os.unlink(self._wav)
-        if self._stt is None:
-            from faster_whisper import WhisperModel
-
-            self._stt = WhisperModel("base", device="cpu", compute_type="int8", download_root=str(MODELS))
-        # numpy input: faster-whisper's own file decoder breaks with PyAV 19
-        segments, _ = self._stt.transcribe(audio, vad_filter=True)
-        return "".join(s.text for s in segments).strip()
+        return self.transcribe(audio)
 
     def speak(self, text):
         text = clean_for_speech(text)
@@ -118,19 +181,87 @@ class Voice:
             self._player.terminate()
 
 
-MUTE_FILE = Path.home() / ".cache/jynx/muted"
+class WakeListener:
+    """Always-on mic: cuts speech into phrases by loudness, and whisper checks each phrase for "Jynx".
+    on_event(kind, text): "wake" (said only "Jynx"), "command" (what to do), "timeout" (nothing said after "Jynx")."""
 
+    FRAME = 480  # 30 ms at 16 kHz
+    QUIET_END = 27  # 0.8 s of quiet ends a phrase
+    MAX_FRAMES = 333  # 10 s
+    MIN_FRAMES = 12  # shorter blips (clicks, coughs) are ignored
+    ARMED_SECONDS = 8  # after a bare "Jynx", the next phrase is the command
 
-def is_muted():
-    return MUTE_FILE.exists()
+    def __init__(self, voice, on_event, paused):
+        self.voice, self.on_event, self.paused = voice, on_event, paused
+        self._proc = None
+        self._armed_until = 0.0
 
+    def start(self):
+        if self._proc is None:
+            self._proc = subprocess.Popen(
+                ["pw-record", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+            threading.Thread(target=self._run, args=(self._proc,), daemon=True).start()
 
-def set_muted(muted):
-    MUTE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if muted:
-        MUTE_FILE.touch()
-    else:
-        MUTE_FILE.unlink(missing_ok=True)
+    def stop(self):
+        if self._proc:
+            self._proc.terminate()
+            self._proc = None
+
+    def _run(self, proc):
+        import numpy as np
+
+        floor, phrase, quiet = 100.0, [], 0
+        pre = collections.deque(maxlen=10)  # keep 0.3 s before speech starts
+        while True:
+            buf = proc.stdout.read(self.FRAME * 2)
+            if len(buf) < self.FRAME * 2:  # stopped
+                return
+            if self._armed_until and time.monotonic() > self._armed_until:
+                self._armed_until = 0.0
+                self.on_event("timeout", "")
+            if self.paused():
+                phrase = []
+                pre.clear()
+                continue
+            frame = np.frombuffer(buf, np.int16).astype(np.float32)
+            frame -= frame.mean()  # the mic has a DC offset
+            rms = float(np.sqrt((frame**2).mean()))
+            loud = rms > max(floor * 4, 300)
+            if not phrase:
+                if loud:
+                    phrase, quiet = [*pre, frame], 0
+                else:
+                    floor = 0.95 * floor + 0.05 * rms
+                    pre.append(frame)
+                continue
+            phrase.append(frame)
+            quiet = 0 if loud else quiet + 1
+            if quiet >= self.QUIET_END or len(phrase) >= self.MAX_FRAMES:
+                if len(phrase) - quiet >= self.MIN_FRAMES:
+                    # drop the trailing quiet (keep 0.15 s) so the length is about the speech itself
+                    self._handle(np.concatenate(phrase[: len(phrase) - quiet + 5]) / 32768)
+                phrase = []
+
+    def _handle(self, audio):
+        # whisper's own VAD cuts a lone short "Jynx" away; the phrase is already speech-only
+        text = self.voice.transcribe(audio, vad=False)
+        if self._armed_until:
+            self._armed_until = 0.0
+            if text:
+                self.on_event("command", text)
+            return
+        command = split_wake(text)
+        if command is None and len(audio) < 1.5 * 16000:
+            # a lone "Jynx" is too short for whisper to guess; hint the word and listen again.
+            # Not used on longer phrases: the hint makes whisper drop "Jynx" from "Jynx, open Firefox".
+            command = split_wake(self.voice.transcribe(audio, hotwords="Jynx", vad=False))
+        if command:
+            self.on_event("command", command)
+        elif command == "":
+            self._armed_until = time.monotonic() + self.ARMED_SECONDS
+            self.on_event("wake", "")
 
 
 def read_cpu():
@@ -219,14 +350,17 @@ headerbar { background: #0a0606; color: #f1dfdc; box-shadow: none; }
 .jynx { border-left: 2px solid #e0262b; padding-left: 10px; }
 .me { border-right: 2px solid #423735; padding-right: 10px; }
 .me .msg { color: #d9c8c4; }
+.approval { border: 1px solid #e0262b; border-radius: 6px; padding: 10px; background: #160c0c; }
+.approval .who { color: #e0262b; }
+.cmd { color: #ffb4a8; background: #0a0606; padding: 4px 6px; }
 .inputbar { padding: 10px; background: #120b0b; border-top: 1px solid #2a1c1b; }
 entry { background: #0a0606; color: #f1dfdc; border: 1px solid #423735; }
-button.recording, button.suggested-action { background: #e0262b; color: #0a0606; }
+button.recording, button.suggested-action, button.on { background: #e0262b; color: #0a0606; }
 button.muted { color: #e0262b; }
 """
 
 
-def run_gui():
+def run_gui(background=False):
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -234,12 +368,13 @@ def run_gui():
     from gi.repository import Adw, Gdk, GLib, Gtk
 
     voice = Voice()
-    state = {"session": load_session(), "recording": False, "mode": "idle", "t": 0.0, "cpu": read_cpu()}
+    state = {"session": load_session(), "recording": False, "mode": "idle", "t": 0.0, "cpu": read_cpu(), "started": False}
 
     def build(app):
-        if app.get_windows():  # already open: SUPER+A just brings it forward
+        if state["started"]:  # already running: SUPER+A just brings it forward
             app.get_windows()[0].present()
             return
+        state["started"] = True
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         css = Gtk.CssProvider()
         css.load_from_string(CSS)
@@ -250,9 +385,11 @@ def run_gui():
         stats.add_css_class("stats")
         header = Adw.HeaderBar(title_widget=stats)
         new_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="New chat")
+        wake_btn = Gtk.ToggleButton(icon_name="media-record-symbolic", tooltip_text='Wake word: say "Jynx" (Ctrl+W)')
         mute_btn = Gtk.ToggleButton(tooltip_text="Mute Jynx's voice (Ctrl+M)")
         header.pack_start(new_btn)
         header.pack_end(mute_btn)
+        header.pack_end(wake_btn)
 
         orb = Gtk.DrawingArea(content_height=190, hexpand=True, margin_top=4, tooltip_text="Click and talk")
         orb.set_draw_func(lambda _a, cr, w, h: draw_orb(cr, w, h, state["t"], state["mode"]))
@@ -294,14 +431,16 @@ def run_gui():
 
         def set_mode(mode, text=None):
             state["mode"] = mode
-            mode_lbl.set_text(f"● {text or MODES[mode][0]}")
+            if text is None:
+                text = 'ONLINE · SAY "JYNX"' if mode == "idle" and wake_btn.get_active() else MODES[mode][0]
+            mode_lbl.set_text(f"● {text}")
             busy = mode == "thinking"
             for w in (entry, send_btn):
                 w.set_sensitive(not busy and not state["recording"])
             mic.set_sensitive(not busy)
 
         def set_mute(muted):
-            set_muted(muted)
+            set_flag("muted", muted)
             mute_btn.set_icon_name("audio-volume-muted-symbolic" if muted else "audio-volume-high-symbolic")
             (mute_btn.add_css_class if muted else mute_btn.remove_css_class)("muted")
             if muted:
@@ -318,11 +457,44 @@ def run_gui():
             msg.add_css_class("msg")
             box.append(name)
             box.append(msg)
-            msgs.append(box)
+            append(box)
+
+        def append(widget):
+            msgs.append(widget)
             adj = scroller.get_vadjustment()
             GLib.timeout_add(50, lambda: adj.set_value(adj.get_upper()) or False)
 
-        def send(text):
+        def add_approval(denials):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.add_css_class("approval")
+            title = Gtk.Label(label="JYNX NEEDS YOUR OK", xalign=0)
+            title.add_css_class("who")
+            card.append(title)
+            for d in denials:
+                cmd = Gtk.Label(label=describe(d), wrap=True, xalign=0, selectable=True)
+                cmd.add_css_class("cmd")
+                card.append(cmd)
+            buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+            deny = Gtk.Button(label="Deny")
+            allow = Gtk.Button(label="Allow once")
+            allow.add_css_class("suggested-action")
+            buttons.append(deny)
+            buttons.append(allow)
+            card.append(buttons)
+
+            def decide(ok):
+                buttons.set_sensitive(False)
+                title.set_text("ALLOWED" if ok else "DENIED")
+                if ok:
+                    send("Approved, go ahead.", allow=approval_rules(denials))
+                else:
+                    send("No, don't do that.")
+
+            allow.connect("clicked", lambda _: decide(True))
+            deny.connect("clicked", lambda _: decide(False))
+            append(card)
+
+        def send(text, allow=()):
             text = text.strip()
             if not text:
                 return
@@ -331,15 +503,18 @@ def run_gui():
             set_mode("thinking")
 
             def work():
-                reply, sid = ask(text, state["session"])
+                reply, sid, denials = ask(text, state["session"], allow)
                 state["session"] = sid
                 save_session(sid)
-                GLib.idle_add(done, reply)
+                GLib.idle_add(done, reply, denials)
 
             threading.Thread(target=work, daemon=True).start()
 
-        def done(reply):
+        def done(reply, denials):
             add(reply, "jynx")
+            if denials:
+                add_approval(denials)
+                win.present()
             if mute_btn.get_active():
                 set_mode("idle")
                 return
@@ -374,12 +549,46 @@ def run_gui():
 
             threading.Thread(target=work, daemon=True).start()
 
+        def on_wake_event(kind, text):
+            def ui():
+                if kind == "wake":
+                    win.present()
+                    set_mode("listening", "LISTENING · SAY YOUR COMMAND")
+                elif kind == "command":
+                    win.present()
+                    send(text)
+                elif state["mode"] == "listening" and not state["recording"]:  # timeout
+                    set_mode("idle")
+
+            GLib.idle_add(ui)
+
+        # don't listen to Jynx's own voice, or while busy / using the mic button
+        wake = WakeListener(voice, on_wake_event, lambda: state["recording"] or state["mode"] in ("thinking", "speaking"))
+
+        def set_wake(on):
+            set_flag("wake-off", not on)
+            (wake_btn.add_css_class if on else wake_btn.remove_css_class)("on")
+            wake.start() if on else wake.stop()
+            if state["mode"] == "idle":
+                set_mode("idle")
+
+        def on_close(_):
+            if wake_btn.get_active():  # keep listening for "Jynx" in the background
+                win.set_visible(False)
+                return True
+            wake.stop()
+            app.quit()  # also ends a --background (held) app
+            return False
+
         def on_new(_):
             state["session"] = None
             save_session(None)
             for child in list(msgs):
                 msgs.remove(child)
             add("New chat. What's up?", "jynx")
+
+        def toggle(btn):
+            return Gtk.CallbackAction.new(lambda *_: btn.set_active(not btn.get_active()) or True)
 
         entry.connect("activate", lambda e: send(e.get_text()))
         send_btn.connect("clicked", lambda _: send(entry.get_text()))
@@ -389,32 +598,42 @@ def run_gui():
         orb.add_controller(click)
         new_btn.connect("clicked", on_new)
         mute_btn.connect("toggled", lambda b: set_mute(b.get_active()))
+        wake_btn.connect("toggled", lambda b: set_wake(b.get_active()))
+        win.connect("close-request", on_close)
         keys = Gtk.ShortcutController()
-        keys.add_shortcut(Gtk.Shortcut(
-            trigger=Gtk.ShortcutTrigger.parse_string("<Control>m"),
-            action=Gtk.CallbackAction.new(lambda *_: mute_btn.set_active(not mute_btn.get_active()) or True),
-        ))
+        keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>m"), action=toggle(mute_btn)))
+        keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>w"), action=toggle(wake_btn)))
         win.add_controller(keys)
 
-        mute_btn.set_active(is_muted())
-        set_mute(is_muted())
+        mute_btn.set_active(flag("muted"))
+        set_mute(flag("muted"))
+        wake_btn.set_active(not flag("wake-off"))
+        set_wake(not flag("wake-off"))
         orb.add_tick_callback(tick)
         update_stats()
         GLib.timeout_add_seconds(2, update_stats)
         set_mode("idle")
-        add("Hey! Type to me, or click the orb and talk.", "jynx")
-        win.present()
-        entry.grab_focus()
+        add('Hey! Type to me, click the orb, or just say "Jynx".', "jynx")
+        if not background:
+            win.present()
+            entry.grab_focus()
 
     app = Adw.Application(application_id="io.github.sahan8.Jynx")
     app.connect("activate", build)
+    if background:
+        app.hold()  # stay alive with the window hidden
     app.run([])
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        reply, sid = ask(" ".join(sys.argv[1:]), load_session())
+    args = sys.argv[1:]
+    if args == ["--background"]:
+        run_gui(background=True)
+    elif args:
+        reply, sid, denials = ask(" ".join(args), load_session())
         save_session(sid)
         print(reply)
+        for d in denials:
+            print(f"\n(needs your OK: {describe(d)}. Approve it in the Jynx app or terminal.)")
     else:
         run_gui()

@@ -8,6 +8,11 @@ hl.bind("SUPER + A", hl.dsp.exec_cmd("~/Projects/jynx/bin/jynx"), { description 
 -- CLAUDE_TERM=1 tells ~/.bashrc_custom to skip the fastfetch banner.
 hl.bind("SUPER + CTRL + A", hl.dsp.exec_cmd("kitty --class jynx --title Jynx -d ~/Projects/jynx env CLAUDE_TERM=1 bash -ic 'claude --remote-control Jynx-PC'"), { description = "Open Jynx in terminal" })
 
+-- Start Jynx hidden at login so saying "Jynx" works any time
+hl.on("hyprland.start", function ()
+    hl.exec_cmd("~/Projects/jynx/bin/jynx --background")
+end)
+
 -- The app floats in the middle of the screen like a chat window
 hl.window_rule({
     name = "jynx",
