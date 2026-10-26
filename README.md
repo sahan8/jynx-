@@ -57,6 +57,12 @@ No Telegram or extra bot: it uses Claude Code's built-in Remote Control.
   Allow passes exact-match rules for that one run only; `sudo`, `rm -rf` and reading `~/.ssh` stay blocked
 - [x] Tests: wake word parsing, listener phrase cutting, approval rules
 
+### Step 6: Password lock ✅
+- [x] App opens on a lock screen; first run creates a Jynx password, then nothing reaches Claude until it's entered
+- [x] Stored as a salted scrypt hash in `~/.config/jynx/password` (mode 600); 3 wrong tries = 30 s wait
+- [x] Lock again with the lock button or **Ctrl+L**; wake word only shows the lock screen while locked
+- [x] `bin/jynx "message"` asks for the same password. Forgot it? Delete that file and set a new one
+
 ### Ideas ⏳
 - [ ] Custom wake word model (openWakeWord) for lower CPU use
 - [ ] Sinhala voice

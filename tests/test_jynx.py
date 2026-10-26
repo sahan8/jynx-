@@ -21,6 +21,13 @@ assert jynx.load_session() == "abc"
 jynx.save_session(None)
 assert jynx.load_session() is None
 
+jynx.PASSWORD_FILE = jynx.STATE_DIR / "password"
+assert not jynx.has_password() and not jynx.check_password("anything")
+jynx.set_password("hunter22")
+assert jynx.check_password("hunter22") and not jynx.check_password("hunter2")
+assert "hunter22" not in jynx.PASSWORD_FILE.read_text()
+assert jynx.PASSWORD_FILE.stat().st_mode & 0o077 == 0
+
 assert not jynx.flag("muted")
 jynx.set_flag("muted", True)
 assert jynx.flag("muted")

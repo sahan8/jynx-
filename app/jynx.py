@@ -7,6 +7,9 @@ The brain is Claude Code (`claude -p`) running in the project folder, so CLAUDE.
 .claude/settings.json apply exactly like the terminal Jynx.
 """
 import collections
+import getpass
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -26,6 +29,7 @@ MODELS = ROOT / "models"
 VOICE_MODEL = MODELS / "en_US-ryan-medium.onnx"
 STATE_DIR = Path.home() / ".cache/jynx"
 SESSION_FILE = STATE_DIR / "session"
+PASSWORD_FILE = Path.home() / ".config/jynx/password"
 # Hyprland's exec env doesn't load ~/.bashrc, so fnm's claude may not be on PATH
 CLAUDE = shutil.which("claude") or str(Path.home() / ".local/share/fnm/aliases/default/bin/claude")
 
@@ -89,6 +93,30 @@ def load_session():
 def save_session(session_id):
     SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
     SESSION_FILE.write_text(session_id or "")
+
+
+def _hash(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def has_password():
+    return PASSWORD_FILE.exists()
+
+
+def set_password(password):
+    """Store a salted scrypt hash (never the password), readable only by me."""
+    salt = os.urandom(16)
+    PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PASSWORD_FILE.touch(mode=0o600)
+    PASSWORD_FILE.write_text(f"{salt.hex()}:{_hash(password, salt).hex()}")
+
+
+def check_password(password):
+    try:
+        salt, digest = PASSWORD_FILE.read_text().strip().split(":")
+    except (OSError, ValueError):
+        return False
+    return hmac.compare_digest(_hash(password, bytes.fromhex(salt)), bytes.fromhex(digest))
 
 
 def flag(name):
@@ -368,7 +396,7 @@ def run_gui(background=False):
     from gi.repository import Adw, Gdk, GLib, Gtk
 
     voice = Voice()
-    state = {"session": load_session(), "recording": False, "mode": "idle", "t": 0.0, "cpu": read_cpu(), "started": False}
+    state = {"session": load_session(), "recording": False, "mode": "idle", "t": 0.0, "cpu": read_cpu(), "started": False, "locked": True, "fails": 0}
 
     def build(app):
         if state["started"]:  # already running: SUPER+A just brings it forward
@@ -413,7 +441,26 @@ def run_gui(background=False):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         for w in (orb, mode_lbl, scroller, bar):
             body.append(w)
-        view = Adw.ToolbarView(content=body)
+
+        # lock screen: nothing reaches Claude (my account) until the Jynx password is entered
+        lock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.CENTER, margin_start=48, margin_end=48)
+        lock_title = Gtk.Label()
+        lock_title.add_css_class("mode")
+        pw = Gtk.PasswordEntry(show_peek_icon=True, placeholder_text="Password")
+        pw2 = Gtk.PasswordEntry(show_peek_icon=True, placeholder_text="Confirm password", visible=not has_password())
+        lock_msg = Gtk.Label(wrap=True)
+        lock_msg.add_css_class("who")
+        unlock_btn = Gtk.Button(label="Unlock" if has_password() else "Set password")
+        unlock_btn.add_css_class("suggested-action")
+        for w in (lock_title, pw, pw2, unlock_btn, lock_msg):
+            lock.append(w)
+        stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        stack.add_named(lock, "lock")
+        stack.add_named(body, "chat")
+        lock_btn = Gtk.Button(icon_name="system-lock-screen-symbolic", tooltip_text="Lock Jynx (Ctrl+L)")
+        header.pack_start(lock_btn)
+
+        view = Adw.ToolbarView(content=stack)
         view.add_top_bar(header)
         win.set_content(view)
 
@@ -494,9 +541,39 @@ def run_gui(background=False):
             deny.connect("clicked", lambda _: decide(False))
             append(card)
 
+        def set_locked(locked):
+            state["locked"] = locked
+            stack.set_visible_child_name("lock" if locked else "chat")
+            for w in (new_btn, lock_btn, wake_btn, mute_btn):
+                w.set_visible(not locked)
+            lock_title.set_text("● JYNX LOCKED" if has_password() else "● CREATE A JYNX PASSWORD")
+            pw.set_text("")
+            pw2.set_text("")
+            lock_msg.set_text("")
+            (pw if locked else entry).grab_focus()
+
+        def on_unlock(*_):
+            if not has_password():
+                if len(pw.get_text()) < 6 or pw.get_text() != pw2.get_text():
+                    lock_msg.set_text("Use 6+ characters and type it the same twice.")
+                    return
+                set_password(pw.get_text())
+                pw2.set_visible(False)
+                unlock_btn.set_label("Unlock")
+            elif not check_password(pw.get_text()):
+                state["fails"] += 1
+                pw.set_text("")
+                lock_msg.set_text(f"Wrong password ({state['fails']}).")
+                if state["fails"] >= 3:  # slow down guessing
+                    unlock_btn.set_sensitive(False)
+                    GLib.timeout_add_seconds(30, lambda: unlock_btn.set_sensitive(True) or False)
+                return
+            state["fails"] = 0
+            set_locked(False)
+
         def send(text, allow=()):
             text = text.strip()
-            if not text:
+            if not text or state["locked"]:
                 return
             entry.set_text("")
             add(text, "me")
@@ -551,7 +628,10 @@ def run_gui(background=False):
 
         def on_wake_event(kind, text):
             def ui():
-                if kind == "wake":
+                if state["locked"]:  # wake word only shows the lock screen
+                    if kind != "timeout":
+                        win.present()
+                elif kind == "wake":
                     win.present()
                     set_mode("listening", "LISTENING · SAY YOUR COMMAND")
                 elif kind == "command":
@@ -597,12 +677,17 @@ def run_gui(background=False):
         click.connect("released", on_mic)
         orb.add_controller(click)
         new_btn.connect("clicked", on_new)
+        pw.connect("activate", on_unlock)
+        pw2.connect("activate", on_unlock)
+        unlock_btn.connect("clicked", on_unlock)
+        lock_btn.connect("clicked", lambda _: set_locked(True))
         mute_btn.connect("toggled", lambda b: set_mute(b.get_active()))
         wake_btn.connect("toggled", lambda b: set_wake(b.get_active()))
         win.connect("close-request", on_close)
         keys = Gtk.ShortcutController()
         keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>m"), action=toggle(mute_btn)))
         keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>w"), action=toggle(wake_btn)))
+        keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>l"), action=Gtk.CallbackAction.new(lambda *_: set_locked(True) or True)))
         win.add_controller(keys)
 
         mute_btn.set_active(flag("muted"))
@@ -614,9 +699,9 @@ def run_gui(background=False):
         GLib.timeout_add_seconds(2, update_stats)
         set_mode("idle")
         add('Hey! Type to me, click the orb, or just say "Jynx".', "jynx")
+        set_locked(True)
         if not background:
             win.present()
-            entry.grab_focus()
 
     app = Adw.Application(application_id="io.github.sahan8.Jynx")
     app.connect("activate", build)
@@ -630,6 +715,10 @@ if __name__ == "__main__":
     if args == ["--background"]:
         run_gui(background=True)
     elif args:
+        if not has_password():
+            sys.exit("Set a Jynx password first: open the app (SUPER+A).")
+        if not check_password(getpass.getpass("Jynx password: ")):
+            sys.exit("Wrong password.")
         reply, sid, denials = ask(" ".join(args), load_session())
         save_session(sid)
         print(reply)
