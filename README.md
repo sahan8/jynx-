@@ -20,13 +20,14 @@ SUPER+A ──> kitty ──> Claude Code (in this folder)
 - [x] `.claude/settings.json`: safe commands allowed; `sudo` and `rm -rf` blocked
 - [x] Keybind in `hypr/jynx.lua`
 
-### Step 2: Phone control + notifications (Claude mobile app) 🔧
+### Step 2: Phone control + notifications (Claude mobile app) ✅
 No Telegram or extra bot: it uses Claude Code's built-in Remote Control.
 - [x] SUPER+A window starts with `--remote-control Jynx-PC`, so it can be continued from the Claude app
 - [x] `phone/jynx-remote.service`: always-on Remote Control server, so the phone reaches Jynx even with no window open
 - [x] `CLAUDE.md`: Jynx sends push notifications to my phone when long tasks finish, something fails, or it needs approval
-- [ ] Enable Remote Control once and install the service (see Setup)
-- [ ] Test: command from phone → runs on PC → notification arrives
+- [x] Enable Remote Control once and install the service (see Setup)
+- [x] Test: command from phone runs on the PC
+- [ ] Test: push notification arrives on the phone
 
 ### Desktop app ⏳
 - [ ] Jynx GUI window (GTK4, Red Japan theme) for text chat
