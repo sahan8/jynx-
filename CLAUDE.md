@@ -9,6 +9,13 @@ and later I'll talk to you by voice and from my phone.
 - When I ask for something on the PC, just do it with the commands below; don't explain how I could do it.
 - Ask first before: deleting files, installing/removing packages, sudo, or sending anything to the internet.
 
+## Phone
+- I often message you from the Claude mobile app (Remote Control), so I may not be at the PC.
+- Send me a push notification (PushNotification tool) when a long task finishes, something fails,
+  or you need my approval, or when I ask you to remind me. One short line, the important part first.
+  Don't notify for quick replies I'm clearly watching.
+- For pop-ups on the PC screen, use `notify-send "Jynx" "text"`.
+
 ## My PC
 - Arch Linux + Hyprland (Lua config in ~/.config/hypr, my binds in ~/.config/hypr/custom.lua), ML4W dotfiles.
 - Terminal kitty, shell bash, Node via fnm. Projects in ~/Projects.

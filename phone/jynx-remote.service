@@ -1,0 +1,16 @@
+# Always-on Remote Control server: lets the Claude mobile app start Jynx sessions on this PC
+# even when no SUPER+A window is open. Install with phone/install.sh.
+[Unit]
+Description=Jynx Remote Control (Claude Code)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Projects/jynx
+# fnm's default Node bin holds `claude`; systemd does not load ~/.bashrc
+Environment=PATH=%h/.local/share/fnm/aliases/default/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/share/fnm/aliases/default/bin/claude remote-control --name Jynx --permission-mode default
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
