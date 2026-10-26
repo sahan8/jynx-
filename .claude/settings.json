@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(playerctl:*)",
+      "Bash(wpctl:*)",
+      "Bash(brightnessctl:*)",
+      "Bash(notify-send:*)",
+      "Bash(hyprctl clients:*)",
+      "Bash(hyprctl activewindow:*)",
+      "Bash(hyprctl dispatch workspace:*)",
+      "Bash(grim:*)",
+      "Bash(hyprlock)",
+      "Bash(fastfetch:*)",
+      "Bash(df:*)",
+      "Bash(free:*)",
+      "Bash(uptime)"
+    ],
+    "deny": [
+      "Bash(sudo:*)",
+      "Bash(rm -rf:*)"
+    ]
+  }
+}

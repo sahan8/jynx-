@@ -1,0 +1,14 @@
+# secrets: never commit tokens or keys
+.env
+.env.*
+*.key
+*.token
+
+# Claude Code per-machine settings
+.claude/settings.local.json
+
+# voice recordings and models (step 3)
+*.wav
+*.mp3
+*.ogg
+models/
