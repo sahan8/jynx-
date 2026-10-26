@@ -42,6 +42,11 @@ No Telegram or extra bot: it uses Claude Code's built-in Remote Control.
 - [x] CLI: `bin/jynx "message"` asks from any terminal
 - [x] Tests: `tests/test_jynx.py`
 
+### Step 4: Jarvis-style HUD + mute ✅
+- [x] Arc-reactor orb (cairo): rotating rings and a pulsing core that show ONLINE / LISTENING / PROCESSING / SPEAKING
+- [x] Click the orb to talk; HUD chat in JetBrains Mono; live clock, CPU and RAM in the title bar
+- [x] Mute button + **Ctrl+M**; mute is remembered next time the app opens
+
 ### Next ⏳
 - [ ] Wake word: say "Jynx" to start listening
 - [ ] Approve commands from the app (right now non-allowlisted commands need the terminal Jynx)
